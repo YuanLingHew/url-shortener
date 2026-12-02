@@ -24,9 +24,13 @@ async function createRedisClient(
 ): Promise<Redis> {
   const logger = new Logger('Redis');
 
-  // lazyConnect so the first connection error surfaces here instead of retrying in the background
+  // lazyConnect so the first connection error surfaces here instead of retrying in the background.
+  // While Redis is down at runtime, fail commands right away (-> 503) instead of queueing them,
+  // and cap how long a command sent just before an outage can hang.
   const client = new Redis(config.get('REDIS_URL', { infer: true }), {
     lazyConnect: true,
+    enableOfflineQueue: false,
+    commandTimeout: 2000,
   });
   // keep the last socket error: connect() itself only rejects with "Connection is closed"
   let lastError = '';
@@ -66,8 +70,13 @@ export class RedisModule implements OnApplicationShutdown {
 
   /**
    * Sends `QUIT` so pending commands finish before the connection closes.
+   * If Redis is already gone, drops the connection instead so shutdown doesn't fail.
    */
   async onApplicationShutdown(): Promise<void> {
-    await this.redis.quit();
+    try {
+      await this.redis.quit();
+    } catch {
+      this.redis.disconnect();
+    }
   }
 }

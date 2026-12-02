@@ -82,7 +82,7 @@ End every milestone with a summary of what was built and how to test it by hand 
 - [x] Design drafted (`docs/DESIGN.md`)
 - [x] M0 Baseline commit
 - [x] M1 Foundation: config, Redis, test harness
-- [ ] M2 Shorten + redirect (no accessibility check yet)
+- [x] M2 Shorten + redirect (no accessibility check yet)
 - [ ] M3 Target safety: IP guard + DNS check
 - [ ] M4 Reachability check
 - [ ] M5 Edge-case audit + README
