@@ -37,11 +37,11 @@ npm run format               # prettier
 
 ```
 src/
-  main.ts, app.module.ts
+  main.ts, app.module.ts, configure-app.ts (global pipes, shared with e2e)
   config/       env validation
   redis/        REDIS_CLIENT provider
   shortener/    controller, service, dto/, key-generator, link.repository, url-checker.service, ip-guard
-test/           e2e specs
+test/           e2e specs + test-app.ts helper (Testcontainers Redis + full app)
 docs/           design and planning docs (see table above)
 ```
 
@@ -68,6 +68,8 @@ docs/           design and planning docs (see table above)
 
 - Vitest transpiles without `tsc`. If Nest DI resolves constructor params as `undefined` in tests, decorator
   metadata isn't being emitted: use explicit `@Inject(TOKEN)` or configure the transformer to emit metadata.
+- Vite sets `process.env.BASE_URL='/'` in tests. `ConfigModule.forRoot` validates env when `app.module.ts` is first
+  imported, so e2e tests must set env vars first and import `AppModule` afterwards (`test/test-app.ts` does this).
 - `ALLOW_PRIVATE_TARGETS=true` exists only so UrlChecker unit tests can hit a local server. Never enable it elsewhere.
 
 ## Status
@@ -79,7 +81,7 @@ End every milestone with a summary of what was built and how to test it by hand 
 
 - [x] Design drafted (`docs/DESIGN.md`)
 - [x] M0 Baseline commit
-- [ ] M1 Foundation: config, Redis, test harness
+- [x] M1 Foundation: config, Redis, test harness
 - [ ] M2 Shorten + redirect (no accessibility check yet)
 - [ ] M3 Target safety: IP guard + DNS check
 - [ ] M4 Reachability check

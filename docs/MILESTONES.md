@@ -27,7 +27,7 @@ each milestone instead of in one step at the end (as in DESIGN.md §11). The ord
 ## Checklist
 
 - [x] M0 Baseline commit
-- [ ] M1 Foundation: config, Redis, test harness
+- [x] M1 Foundation: config, Redis, test harness
 - [ ] M2 Shorten + redirect (no accessibility check yet)
 - [ ] M3 Target safety: IP guard + DNS check
 - [ ] M4 Reachability check (HEAD/GET, manual redirects, timeout)

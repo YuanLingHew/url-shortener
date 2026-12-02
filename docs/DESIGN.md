@@ -164,6 +164,7 @@ Known limitations, also listed in FUTURE_IMPROVEMENTS:
 src/
   main.ts                          # bootstrap, global ValidationPipe, port
   app.module.ts                    # wires ConfigModule, RedisModule, ShortenerModule
+  configure-app.ts                 # global ValidationPipe, shared by main.ts and e2e tests
   config/
     env.validation.ts              # validates env vars at startup (fail fast)
   redis/
@@ -179,6 +180,7 @@ src/
     ip-guard.ts                    # pure function: is this IP private/internal?
 test/
   shortener.e2e-spec.ts            # full HTTP tests against a real Redis (Testcontainers)
+  test-app.ts                      # e2e helper: starts Redis container + app, tears both down
 ```
 
 - The scaffold's `AppController` / `AppService` are removed.
