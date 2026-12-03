@@ -7,8 +7,8 @@
 
 **Goals**
 
-- `POST /shorten_url/` accepts `{ "url": "<original>" }`, checks that the URL is well-formed **and accessible**, and returns a short key.
-- `GET /shorten_url/<key>` redirects to the original URL, or returns `404` if the key is unknown.
+- `POST /shorten_url/` accepts `{ "url": "<Destination>" }`, checks that the Destination is well-formed **and Accessible**, and returns a Key.
+- `GET /shorten_url/<key>` redirects to the Destination, or returns `404` if the Key is unknown.
 - Automated tests cover every requirement above.
 - Keep the design open to per-location tracking, which is where the product goes next.
 
@@ -20,15 +20,15 @@
 
 ## 2. Tech stack
 
-| Concern         | Choice                                        | Why                                                       |
-| --------------- | --------------------------------------------- | --------------------------------------------------------- |
-| Runtime / lang  | Node.js + TypeScript (ESM, `nodenext`)        | Already scaffolded                                        |
-| Web framework   | NestJS 12 (Express adapter)                   | DI makes the URL checker and storage easy to swap in tests |
-| Data store      | Redis (`ioredis` client)                      | Fast key→value lookups; good primitives for later tracking |
-| Validation      | `class-validator` + `class-transformer`       | Nest-native `ValidationPipe`                              |
-| Config          | `@nestjs/config` (env vars)                   | 12-factor config, easy to override in tests              |
-| Tests           | Vitest + Supertest + Testcontainers (Redis)   | Real Redis in e2e tests, no manual setup                  |
-| Local infra     | `docker-compose.yml` (Redis, AOF enabled)     | One command to run the service locally                    |
+| Concern        | Choice                                      | Why                                                        |
+| -------------- | ------------------------------------------- | ---------------------------------------------------------- |
+| Runtime / lang | Node.js + TypeScript (ESM, `nodenext`)      | Already scaffolded                                         |
+| Web framework  | NestJS 12 (Express adapter)                 | DI makes the URL checker and storage easy to swap in tests |
+| Data store     | Redis (`ioredis` client)                    | Fast key→value lookups; good primitives for later tracking |
+| Validation     | `class-validator` + `class-transformer`     | Nest-native `ValidationPipe`                               |
+| Config         | `@nestjs/config` (env vars)                 | 12-factor config, easy to override in tests                |
+| Tests          | Vitest + Supertest + Testcontainers (Redis) | Real Redis in e2e tests, no manual setup                   |
+| Local infra    | `docker-compose.yml` (Redis, AOF enabled)   | One command to run the service locally                     |
 
 ## 3. API contract
 
@@ -57,12 +57,12 @@ Request (`Content-Type: application/json`):
 
 **Error responses** (Nest's default error body `{ statusCode, message, error }`):
 
-| Status | When                                                                                       |
-| ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Body isn't JSON, `url` is missing or not a string, unknown extra fields, not `http(s)`, host has no TLD (e.g. `localhost`), longer than 2048 characters, or contains credentials (`user:pass@`) |
-| `422`  | The URL is well-formed but **not accessible**, or points at a private/internal address (§5)   |
-| `503`  | Redis is unavailable                                                                        |
-| `500`  | Key generation used up its retries (should never happen in practice, §4.2)                  |
+| Status | When                                                                                                                                                                                                     |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Body isn't a JSON object, `url` is missing or not a string, unknown extra fields, not `http(s)`, host has no TLD (e.g. `localhost`), longer than 2048 characters, or contains credentials (`user:pass@`) |
+| `422`  | The URL is well-formed but **not accessible**, or points at a private/internal address (§5)                                                                                                              |
+| `503`  | Redis is unavailable                                                                                                                                                                                     |
+| `500`  | Key generation used up its retries (should never happen in practice, §4.2)                                                                                                                               |
 
 **Duplicates (decision):** every POST creates a **new key**, even for a URL that is already stored.
 The tracking goal needs one QR code per physical location, all pointing at the same post. Each code
@@ -70,12 +70,12 @@ needs its own key so traffic can be attributed to the location.
 
 ### 3.2 `GET /shorten_url/:key`
 
-| Outcome                     | Response                                                                |
-| --------------------------- | ----------------------------------------------------------------------- |
-| Key exists                  | `302 Found`, `Location: <original url>`, `Cache-Control: no-store`       |
-| Key unknown                 | `404 Not Found`                                                          |
-| Key malformed (not `^[0-9A-Za-z]{KEY_LENGTH}$`) | `404 Not Found`, returned **without** a Redis lookup |
-| Redis unavailable           | `503 Service Unavailable`                                                |
+| Outcome                                         | Response                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| Key exists                                      | `302 Found`, `Location: <Destination>`, `Cache-Control: no-store` |
+| Key unknown                                     | `404 Not Found`                                                   |
+| Key malformed (not `^[0-9A-Za-z]{KEY_LENGTH}$`) | `404 Not Found`, returned **without** a Redis lookup              |
+| Redis unavailable                               | `503 Service Unavailable`                                         |
 
 **Redirect code (decision): `302 Found`.**
 
@@ -120,7 +120,7 @@ Validation runs as a pipeline, cheapest step first. The first failure stops it.
 2. **Target safety (→ 422)**: resolve the hostname with DNS and reject any loopback, private (RFC 1918),
    link-local, CGNAT, multicast, unspecified or IPv6 ULA address. The server fetches whatever URL a user submits,
    so without this check anyone could use the shortener to probe our internal network (SSRF). Also reject links to the
-   service's own `BASE_URL` host, so short links can't point at other short links. The comparison is by hostname only
+   service's own `BASE_URL` host, so a Short URL can't point at another Short URL. The comparison is by hostname only
    (lowercased, punycoded, port and path ignored). Aliases of our host, such as its raw IP, are not detected.
 3. **Reachability (→ 422)**: send a request with Node's built-in `fetch`.
    - Send `HEAD` first. If the server answers `405` or `501` (HEAD not supported), retry once with `GET`.
@@ -131,38 +131,34 @@ Validation runs as a pipeline, cheapest step first. The first failure stops it.
 
 **What counts as "accessible" (decision):**
 
-| Final response                                          | Verdict      | Reason                                                       |
-| ------------------------------------------------------- | ------------ | ------------------------------------------------------------ |
-| `2xx`, `3xx`                                            | accessible   |                                                              |
-| `401`, `403`, `429` and other `4xx` not listed below    | accessible   | The host exists and responded. Social platforms often return these to server-side requests (login walls, bot blocks), and rejecting them would block the main use case (sharing social media posts). |
-| `404`, `410`                                            | **rejected** | The resource doesn't exist                                   |
-| `5xx`                                                   | **rejected** | The destination is broken right now                          |
-| DNS failure, connection refused, TLS error, timeout, too many redirects | **rejected** |                                                  |
+| Final response                                                          | Verdict      | Reason                                                                                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2xx`, `3xx`                                                            | accessible   |                                                                                                                                                                                                      |
+| `401`, `403`, `429` and other `4xx` not listed below                    | accessible   | The host exists and responded. Social platforms often return these to server-side requests (login walls, bot blocks), and rejecting them would block the main use case (sharing social media posts). |
+| `404`, `410`                                                            | **rejected** | The resource doesn't exist                                                                                                                                                                           |
+| `5xx`                                                                   | **rejected** | The destination is broken right now                                                                                                                                                                  |
+| DNS failure, connection refused, TLS error, timeout, too many redirects | **rejected** |                                                                                                                                                                                                      |
 
-Known limitations, also listed in FUTURE_IMPROVEMENTS:
-
-- The check only proves the URL was reachable **when the link was created**. Redirects do not re-check it.
-- The submitted URL is stored, not the URL at the end of the redirect chain.
-- DNS rebinding is possible: the hostname could resolve differently between the check and a later fetch. This
-  doesn't matter much here because the service only fetches during creation, never during a redirect.
+Known limitations of this check (checked once at creation, submitted URL stored, DNS rebinding, own-host aliases) are
+listed in [FUTURE_IMPROVEMENTS.md §6](./FUTURE_IMPROVEMENTS.md#6-known-tradeoffs-accepted-in-phase-1).
 
 ## 6. Data model (Redis)
 
-| Key            | Type   | Value                                                            | TTL  |
-| -------------- | ------ | ---------------------------------------------------------------- | ---- |
-| `link:{key}`   | String | JSON `{ "url": string, "createdAt": ISO-8601 }`                  | none |
+| Key          | Type   | Value                                           | TTL  |
+| ------------ | ------ | ----------------------------------------------- | ---- |
+| `link:{key}` | String | JSON `{ "url": string, "createdAt": ISO-8601 }` | none |
 
 - Stored as a JSON string so it can be written in one atomic `SET … NX` (§4.2). New metadata fields
   (e.g. `location`) can be added to the JSON without a migration.
 - `docker-compose.yml` runs Redis with `appendonly yes`, so links survive a restart. In-memory storage would be enough to start with,
-  but short links that disappear on restart would break printed QR codes.
+  but Links that disappear on restart would break printed QR codes.
 - Tracking data goes in **separate keys** (see FUTURE_IMPROVEMENTS), so the redirect lookup stays a single `GET`.
 
 ## 7. Module layout
 
 ```
 src/
-  main.ts                          # bootstrap, global ValidationPipe, port
+  main.ts                          # bootstrap, shutdown hooks, port
   app.module.ts                    # wires ConfigModule, RedisModule, ShortenerModule
   configure-app.ts                 # global ValidationPipe, shared by main.ts and e2e tests
   config/
@@ -179,6 +175,7 @@ src/
     url-checker.service.ts         # target safety + reachability (§5 steps 2–3)
     ip-guard.ts                    # pure function: is this IP private/internal?
 test/
+  app.e2e-spec.ts                  # app boots against a real Redis, REDIS_CLIENT answers PING
   shortener.e2e-spec.ts            # full HTTP tests against a real Redis (Testcontainers), UrlChecker stubbed
   target-safety.e2e-spec.ts        # real UrlChecker: private/own-host targets → 422 (no internet needed)
   redis-down.e2e-spec.ts           # Redis stopped at runtime → 503
@@ -210,12 +207,12 @@ Controller ─► key matches ^[0-9A-Za-z]{KEY_LENGTH}$ ? else 404
 
 ## 8. Configuration
 
-| Env var                 | Default                  | Purpose                                                      |
-| ----------------------- | ------------------------ | ------------------------------------------------------------ |
-| `PORT`                  | `3000`                   | HTTP port                                                    |
+| Env var                 | Default                  | Purpose                                                            |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------ |
+| `PORT`                  | `3000`                   | HTTP port                                                          |
 | `BASE_URL`              | `http://localhost:3000`  | Used to build `shortUrl` and to detect links to the service itself |
-| `REDIS_URL`             | `redis://localhost:6379` | Redis connection                                             |
-| `URL_CHECK_TIMEOUT_MS`  | `5000`                   | Reachability-check timeout                                   |
+| `REDIS_URL`             | `redis://localhost:6379` | Redis connection                                                   |
+| `URL_CHECK_TIMEOUT_MS`  | `5000`                   | Reachability-check timeout                                         |
 | `ALLOW_PRIVATE_TARGETS` | `false`                  | **Tests only.** Lets UrlChecker unit tests hit a local HTTP server |
 
 ## 9. Testing strategy
@@ -229,16 +226,17 @@ Controller ─► key matches ^[0-9A-Za-z]{KEY_LENGTH}$ ? else 404
   redirect loop > 5 hops → rejected; redirect to a private IP rejected when the guard is on; unresolvable host → rejected.
 - `shortener.service`: a key collision triggers a retry; retries running out → error; a failed check means nothing is saved.
 
-**E2E tests** (`test/*.e2e-spec.ts`): real Redis via `@testcontainers/redis`, with `UrlChecker` stubbed.
+**E2E tests** (`test/*.e2e-spec.ts`): real Redis via `@testcontainers/redis`, with `UrlChecker` stubbed, except
+`target-safety.e2e-spec`, which uses the real check on targets that are rejected before any request is sent.
 
-| Requirement                                   | Test                                                           |
-| --------------------------------------------- | -------------------------------------------------------------- |
-| POST takes `{url}` and returns the key        | valid URL → `201`, body has `key` (7 base62 chars), `shortUrl`, `url` |
-| URL must be valid                             | missing `url`, non-string, `ftp://`, `not a url`, extra field, malformed JSON → `400` |
-| URL must be accessible                        | stub rejects → `422`, and nothing is written to Redis          |
-| GET redirects to the original URL             | create, then GET → `302` with `Location` equal to the original |
-| Unknown key → 404                             | random valid-format key → `404`; malformed key → `404`         |
-| Duplicate policy                              | same URL posted twice → two different keys, both redirect      |
+| Requirement                            | Test                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| POST takes `{url}` and returns the key | valid URL → `201`, body has `key` (7 base62 chars), `shortUrl`, `url`                 |
+| URL must be valid                      | missing `url`, non-string, `ftp://`, `not a url`, extra field, malformed JSON → `400` |
+| URL must be accessible                 | stub rejects → `422`, and nothing is written to Redis                                 |
+| GET redirects to the Destination       | create, then GET → `302` with `Location` equal to the Destination                     |
+| Unknown key → 404                      | random valid-format key → `404`; malformed key → `404`                                |
+| Duplicate policy                       | same URL posted twice → two different keys, both redirect                             |
 
 ## 10. Edge cases and failure modes (checklist)
 
@@ -249,20 +247,9 @@ Audited in M5. Each item names the test that covers it.
 - [x] Non-ASCII hostnames (IDN) → accepted by `@IsUrl`, stored and echoed in punycode form (`new URL().href`) (`shortener.e2e-spec`)
 - [x] Very long URL (> 2048) → 400 (`shortener.e2e-spec`)
 - [x] URL pointing at 169.254.169.254 / 10.x → 422. `localhost` → 400 (no TLD, rejected by the DTO before the target check)
-  (`target-safety.e2e-spec` with the real UrlChecker; `url-checker.service.spec`)
-- [x] A short link that points at another short link (our own host) → 422 (`target-safety.e2e-spec`; `url-checker.service.spec`, also on redirect hops)
+      (`target-safety.e2e-spec` with the real UrlChecker; `url-checker.service.spec`)
+- [x] A Destination that is another Short URL (our own host) → 422 (`target-safety.e2e-spec`; `url-checker.service.spec`, also on redirect hops)
 - [x] Destination is slow → 422 after 5s, the request does not hang (`url-checker.service.spec`, with a shorter `URL_CHECK_TIMEOUT_MS`)
 - [x] Redis down at startup → app fails fast (`redis.module.spec`). Redis down at runtime → 503, the process doesn't crash (`redis-down.e2e-spec`)
 - [x] Key collision → retry (`shortener.service.spec`: a stub generator repeats a stored Key; `shortener.e2e-spec`: real Redis `SET NX` refuses to overwrite)
 - [x] GET with a path-traversal or other odd key → 404 from the regex, Redis never queried (`shortener.e2e-spec` spies on the repository; `shortener.service.spec`)
-
-## 11. Implementation order
-
-1. Redis module, config, docker-compose
-2. DTO, controller, service, key generator, repository
-3. UrlChecker + IP guard
-4. Unit + e2e tests
-5. README (run instructions, decisions, tradeoffs)
-
-If a step needs simplifying, cut in this order: manual redirect-hop following (fall back to `redirect: 'follow'` and note the
-SSRF gap), then IPv6 coverage in `ip-guard`.

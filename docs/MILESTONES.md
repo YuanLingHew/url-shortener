@@ -2,7 +2,7 @@
 
 Phase 1 split into milestones, each small enough for **one fresh session**. Every milestone ships working code
 **with its own tests**, so it can be verified and committed before the session ends. Tests are written alongside
-each milestone instead of in one step at the end (as in DESIGN.md §11). The order of the work is otherwise the same.
+each milestone instead of in one step at the end.
 
 ## How to run a milestone session
 
@@ -10,7 +10,7 @@ each milestone instead of in one step at the end (as in DESIGN.md §11). The ord
 2. Read only the sections listed under **Read first**. Read code from earlier milestones only where you need it.
 3. Stay inside **Scope**. Anything outside it goes into a later milestone or `FUTURE_IMPROVEMENTS.md`.
 4. Finish with the **Done when** checks: `npm test`, `npm run test:e2e` (if listed), `npm run lint`, `npm run format`.
-5. Tick the milestone in the checklist below and in CLAUDE.md's Status. **Do not commit**: the user reviews the
+5. Tick the milestone in the checklist below and update CLAUDE.md's Status line. **Do not commit**: the user reviews the
    changes and commits manually.
 6. End the session with a report in the chat (not a file):
    - **What was built:** 2–4 bullets on what the milestone adds, from the user's side
@@ -145,7 +145,6 @@ the DTO requires a TLD, so it never reaches the target check); all tests pass.
 - Follow up to 5 hops by hand, running the M3 target check on each `Location` (resolve relative locations).
 - `AbortSignal.timeout(URL_CHECK_TIMEOUT_MS)` for the whole check. Browser-like `User-Agent`.
 - Verdicts: `2xx`/`3xx`/other `4xx` (incl. `401/403/429`) → accessible; `404`/`410`/`5xx`/network/TLS/timeout/too many hops → `422`.
-- Fallback if this runs long (DESIGN.md §11): use `redirect: 'follow'` and note the SSRF gap in FUTURE_IMPROVEMENTS.
 
 **Tests** (unit, in-process `http.createServer`, `ALLOW_PRIVATE_TARGETS=true`)
 

@@ -12,7 +12,8 @@ _Avoid_: Short link (when you mean the record), mapping, entry
 
 **Destination**:
 The address a Link redirects visitors to, as submitted by the creator and normalised once at creation.
-_Avoid_: Original URL, target, long URL
+_Avoid_: Original URL, target, long URL. Exception: _target safety_ is the accepted name for the SSRF check
+(private/internal address and own-host guard), as used in milestone M3 and `target-safety.e2e-spec.ts`.
 
 **Key**:
 The short identifier that names one Link.

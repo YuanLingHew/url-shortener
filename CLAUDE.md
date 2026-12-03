@@ -5,13 +5,14 @@ Phase 1 scope: `POST /shorten_url/` (validate + shorten) and `GET /shorten_url/:
 
 ## Where to look
 
-| Need                                                     | Open                              |
-| -------------------------------------------------------- | --------------------------------- |
-| Requirements and motivating scenario                     | `docs/REQUIREMENTS.md`            |
-| API contract, key generation, validation rules, Redis schema, module layout, test plan | `docs/DESIGN.md` |
-| Next phase (tracking/BI), deferred work, accepted tradeoffs | `docs/FUTURE_IMPROVEMENTS.md` |
-| Build plan: milestones, per-milestone scope, tests and done criteria | `docs/MILESTONES.md` |
-| Domain terms (Link, Destination, Key, Short URL, Accessible, Visit…) and words to avoid | `docs/GLOSSARY.md` |
+| Need                                                                                    | Open                          |
+| --------------------------------------------------------------------------------------- | ----------------------------- |
+| Requirements and motivating scenario                                                    | `docs/REQUIREMENTS.md`        |
+| API contract, key generation, validation rules, Redis schema, module layout, test plan  | `docs/DESIGN.md`              |
+| Next phase (tracking/BI), deferred work, accepted tradeoffs                             | `docs/FUTURE_IMPROVEMENTS.md` |
+| Build plan: milestones, per-milestone scope, tests and done criteria                    | `docs/MILESTONES.md`          |
+| Domain terms (Link, Destination, Key, Short URL, Accessible, Visit…) and words to avoid | `docs/GLOSSARY.md`            |
+| System design diagram                                                                   | `docs/flowchart.png`          |
 
 Put new project docs in `docs/` and add a row above. Keep this file under 200 lines and limited to what's needed at the start of a session.
 
@@ -79,11 +80,4 @@ Work one milestone per session. Scope, tests and "done when" are in `docs/MILEST
 **Never commit after a milestone.** The user reviews and commits manually. Suggest a commit message instead
 (format: `M<n>: <summary>`, e.g. `M2: shorten and redirect endpoints with unit and e2e tests`).
 End every milestone with a summary of what was built and how to test it by hand (`docs/MILESTONES.md` step 6).
-
-- [x] Design drafted (`docs/DESIGN.md`)
-- [x] M0 Baseline commit
-- [x] M1 Foundation: config, Redis, test harness
-- [x] M2 Shorten + redirect (no accessibility check yet)
-- [x] M3 Target safety: IP guard + DNS check
-- [x] M4 Reachability check
-- [x] M5 Edge-case audit + README
+Milestone progress is tracked in the checklist in `docs/MILESTONES.md`.
