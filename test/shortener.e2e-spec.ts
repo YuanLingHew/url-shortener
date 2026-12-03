@@ -7,6 +7,10 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { REDIS_CLIENT } from '../src/redis/redis.module.js';
 import {
+  LINK_REPOSITORY,
+  type LinkRepository,
+} from '../src/shortener/link.repository.js';
+import {
   URL_CHECKER,
   type UrlChecker,
 } from '../src/shortener/url-checker.service.js';
@@ -90,6 +94,7 @@ describe('Shortener (e2e)', () => {
         { url: `https://example.com/${'a'.repeat(2048)}` },
       ],
       ['body has an extra field', { url: 'https://example.com/', extra: 1 }],
+      ['body is a JSON array', ['https://example.com/']],
     ])('returns 400 when %s', async (_case, body) => {
       await request(server).post('/shorten_url/').send(body).expect(400);
     });
@@ -99,6 +104,14 @@ describe('Shortener (e2e)', () => {
         .post('/shorten_url/')
         .set('Content-Type', 'application/json')
         .send('{"url": ')
+        .expect(400);
+    });
+
+    it('returns 400 for a bare JSON string body', async () => {
+      await request(server)
+        .post('/shorten_url/')
+        .set('Content-Type', 'application/json')
+        .send('"https://example.com/"')
         .expect(400);
     });
 
@@ -156,15 +169,47 @@ describe('Shortener (e2e)', () => {
         .expect('Cache-Control', 'no-store');
     });
 
-    it('returns 404 for an unknown Key', async () => {
-      await request(server).get('/shorten_url/zzzzzzz').expect(404);
+    it('returns 404 for an unknown Key after looking it up', async () => {
+      // also proves the spy below sees the repository the service really uses
+      const find = vi.spyOn(
+        testApp.app.get<LinkRepository>(LINK_REPOSITORY),
+        'find',
+      );
+      try {
+        await request(server).get('/shorten_url/zzzzzzz').expect(404);
+        expect(find).toHaveBeenCalledWith('zzzzzzz');
+      } finally {
+        find.mockRestore();
+      }
     });
 
     it.each(['abc', 'aB3xY9z1', 'aB3-Y9z', '%2e%2e%2fetc%2fpasswd'])(
-      'returns 404 for the malformed Key %s',
+      'returns 404 for the malformed Key %s without querying Redis',
       async (key) => {
-        await request(server).get(`/shorten_url/${key}`).expect(404);
+        const find = vi.spyOn(
+          testApp.app.get<LinkRepository>(LINK_REPOSITORY),
+          'find',
+        );
+        try {
+          await request(server).get(`/shorten_url/${key}`).expect(404);
+          expect(find).not.toHaveBeenCalled();
+        } finally {
+          find.mockRestore();
+        }
       },
     );
+  });
+
+  describe('RedisLinkRepository', () => {
+    it('never overwrites a Key that is already stored (SET NX)', async () => {
+      const links = testApp.app.get<LinkRepository>(LINK_REPOSITORY);
+      const first = { url: 'https://first.example/', createdAt: 'a' };
+      const second = { url: 'https://second.example/', createdAt: 'b' };
+
+      // the second save on the same Key is refused, so the service would retry
+      await expect(links.saveIfAbsent('c0ll1de', first)).resolves.toBe(true);
+      await expect(links.saveIfAbsent('c0ll1de', second)).resolves.toBe(false);
+      await expect(links.find('c0ll1de')).resolves.toEqual(first);
+    });
   });
 });

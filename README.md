@@ -1,132 +1,160 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# URL Shortener
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A small URL shortener, built to practise system design. `POST /shorten_url/` turns a long Destination into a
+7-character Key and Short URL, and `GET /shorten_url/:key` redirects to it. Destinations are checked before they
+are saved: they must be well-formed, must not point at private or internal addresses, and must be Accessible.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+The motivating scenario is sharing social media posts as QR codes at physical locations, then tracking which
+locations drive traffic. Phase 1 (this repo) covers shortening and redirects. Tracking is the next phase.
 
-## Description
+- Requirements: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
+- Design and decisions: [docs/DESIGN.md](docs/DESIGN.md)
+- What's next and accepted tradeoffs: [docs/FUTURE_IMPROVEMENTS.md](docs/FUTURE_IMPROVEMENTS.md)
+- Terms used in code and docs: [docs/GLOSSARY.md](docs/GLOSSARY.md)
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+**Stack:** NestJS 12 + TypeScript (ESM), Redis (`ioredis`), `class-validator`, Vitest + Supertest + Testcontainers.
 
-## Project setup
+## Running it
+
+**Prerequisites:** Node.js 20.19+ or 22.12+ (developed on 26), npm, and Docker (for Redis and the e2e tests).
 
 ```bash
-$ npm install
+npm install
+cp .env.example .env          # optional: the defaults below are used when .env is missing
+docker compose up -d redis    # Redis on localhost:6379, with AOF persistence so links survive a restart
+npm run start:dev             # http://localhost:3000, restarts on file changes
 ```
 
-## Compile and run the project
+The app checks its config and connects to Redis at startup. If either fails, it exits with an error and does not
+start in a broken state.
+
+### Configuration
+
+| Env var                 | Default                  | Purpose                                                            |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------ |
+| `PORT`                  | `3000`                   | HTTP port                                                          |
+| `BASE_URL`              | `http://localhost:3000`  | Used to build `shortUrl`, and to reject links to the service itself |
+| `REDIS_URL`             | `redis://localhost:6379` | Redis connection                                                   |
+| `URL_CHECK_TIMEOUT_MS`  | `5000`                   | Time limit for the accessibility check, redirects included        |
+| `ALLOW_PRIVATE_TARGETS` | `false`                  | **Tests only.** Turns off the private-address guard. Never enable it in a deployment |
+
+## API
+
+### `POST /shorten_url/`
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+curl -i -X POST http://localhost:3000/shorten_url/ \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/"}'
 ```
 
-## Run tests
+```http
+HTTP/1.1 201 Created
+
+{"key":"aB3xY9z","shortUrl":"http://localhost:3000/shorten_url/aB3xY9z","url":"https://example.com/"}
+```
+
+Every POST creates a **new** Key, even for a Destination that is already stored, because each QR code location
+needs its own Key for tracking. `url` echoes the normalised Destination that was stored (lowercase host,
+punycode for non-ASCII domains, trailing slash on a bare origin).
+
+### `GET /shorten_url/:key`
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+KEY=$(curl -s -X POST http://localhost:3000/shorten_url/ \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/"}' | sed -E 's/.*"key":"([^"]+)".*/\1/')
+curl -i http://localhost:3000/shorten_url/$KEY
 ```
 
-## Deployment
+```http
+HTTP/1.1 302 Found
+Location: https://example.com/
+Cache-Control: no-store
+```
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+Or open the `shortUrl` in a browser.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### Status codes
+
+| Status | When                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| `201`  | Link created                                                                                                   |
+| `302`  | Redirect to the Destination                                                                                    |
+| `400`  | Body isn't a JSON object, `url` missing or not a string, extra fields, not `http(s)`, no TLD (e.g. `localhost`), over 2048 chars, embedded credentials |
+| `404`  | Unknown Key, or a Key that isn't 7 base62 characters (rejected without a Redis lookup)                         |
+| `422`  | Well-formed but not Accessible (`404`/`410`/`5xx`, DNS failure, timeout, more than 5 redirects), or the URL or any redirect hop points at a private/internal address or at this service |
+| `503`  | Redis is unavailable (the process keeps running and recovers when Redis returns)                               |
+
+Some failure cases to try:
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+# 400: no TLD, rejected by input validation
+curl -i -X POST http://localhost:3000/shorten_url/ -H 'Content-Type: application/json' -d '{"url": "http://localhost:6379"}'
+
+# 422: cloud metadata address, rejected by the SSRF guard
+curl -i -X POST http://localhost:3000/shorten_url/ -H 'Content-Type: application/json' -d '{"url": "http://169.254.169.254/"}'
+
+# 422: the Destination answers 404
+curl -i -X POST http://localhost:3000/shorten_url/ -H 'Content-Type: application/json' -d '{"url": "https://example.com/this-page-does-not-exist"}'
+
+# 404: unknown Key
+curl -i http://localhost:3000/shorten_url/zzzzzzz
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+## Tests
 
 ```bash
-$ npx @nestjs/observe link
+npm test            # unit tests, no Docker needed
+npm run test:e2e    # e2e tests; Docker must be running (each file starts its own Redis container)
+npm run lint        # oxlint, type-aware
+npm run format      # prettier
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+No test calls the public internet. Unit tests for the accessibility check run against an in-process HTTP server
+with a fake DNS resolver. E2E tests use a real Redis via Testcontainers and stub the accessibility check, except
+`target-safety.e2e-spec.ts`, which uses the real check on targets that are rejected before any request leaves
+the machine. DESIGN.md §9 maps each requirement to its test, and §10 lists the edge cases and the tests that cover them.
 
-Or do it by hand:
+## Key decisions
 
-```bash
-$ npm install @nestjs/observe
-```
+Details and reasons are in [DESIGN.md](docs/DESIGN.md).
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
+- **Response envelope** `201 { key, shortUrl, url }`. `shortUrl` comes from `BASE_URL`, never from the `Host`
+  header, so a spoofed header can't change it (§3.1).
+- **Keys:** 7 random base62 characters from `crypto.randomInt` (62⁷ ≈ 3.5 × 10¹²). They can't be guessed or
+  enumerated, and need no shared counter. Saved with `SET link:{key} <json> NX`, retrying up to 5 times on a
+  collision (§4).
+- **`302` + `Cache-Control: no-store`**, not `301`: browsers cache a `301`, so later Visits would skip the
+  service and could never be tracked, and the Destination could never change (§3.2).
+- **Accessibility check** (§5): HEAD with GET fallback, redirects followed by hand (≤ 5 hops) with the SSRF guard
+  re-run on every hop, and a single 5s deadline. `401`/`403`/`429` count as Accessible, because social platforms
+  return them to server-side requests. `404`/`410`/`5xx`/network errors do not.
+- **SSRF guard** (§5 step 2): the host is resolved and rejected if *any* address is loopback, private, link-local
+  (incl. `169.254.169.254`), CGNAT, multicast or IPv6 ULA. Links to the service's own host are rejected too.
+- **Storage:** one Redis string per Link (`link:{key}` → `{ url, createdAt }` JSON), with AOF on (§6).
+  Storage and the accessibility check sit behind DI tokens, so tests can swap them.
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## Accepted tradeoffs
 
-## Resources
+Also in [FUTURE_IMPROVEMENTS.md §5](docs/FUTURE_IMPROVEMENTS.md#5-known-tradeoffs-accepted-in-phase-1).
 
-Check out a few resources that may come in handy when working with NestJS:
+- Accessibility is checked **once**, at creation. A Destination that dies later still redirects.
+- The submitted Destination is stored, not the end of its redirect chain.
+- `401`/`403`/`429` pass the check, so a hostile site could pass it on purpose.
+- DNS rebinding is possible between the check and the fetch. The impact is small, because the service only
+  fetches at creation, never on redirect.
+- Self-link detection compares hostnames only. Aliases of our host (e.g. its raw IP) are not detected.
+- Redis with AOF is the only store. Fine for a prototype, but printed QR codes deserve a durable database.
+- Default Nest error body (`{ statusCode, message, error }`), with no custom error codes.
+- No authentication or rate limiting (out of scope for phase 1).
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+## What's left
 
-## Support
+See [FUTURE_IMPROVEMENTS.md](docs/FUTURE_IMPROVEMENTS.md). In short:
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+1. **Tracking (next phase):** per-Link Location/Channel metadata, async Visit counters and HyperLogLog unique
+   visitors in Redis, an events stream, a stats endpoint, and a QR code endpoint.
+2. **Reliability:** Postgres as source of truth with Redis as cache, periodic re-checks of Destinations, link editing/expiry.
+3. **Security:** rate limiting and auth for creation, malware/phishing lists, IP pinning against DNS rebinding.
+4. **Operations:** health checks, structured logs, metrics, a Dockerfile and CI.

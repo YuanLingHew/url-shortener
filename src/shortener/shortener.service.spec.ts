@@ -3,9 +3,16 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { generateKey } from './key-generator.js';
 import type { Link, LinkRepository } from './link.repository.js';
 import { MAX_KEY_ATTEMPTS, ShortenerService } from './shortener.service.js';
 import type { UrlChecker } from './url-checker.service.js';
+
+// real generator by default; a test can queue fixed Keys with mockReturnValueOnce
+vi.mock('./key-generator.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./key-generator.js')>();
+  return { ...actual, generateKey: vi.fn(actual.generateKey) };
+});
 
 /** In-memory LinkRepository that can pretend the first N Keys it sees are already taken. */
 class FakeLinkRepository implements LinkRepository {
@@ -53,6 +60,23 @@ describe('ShortenerService', () => {
       expect(repo.attemptedKeys).toHaveLength(3);
       expect(result.key).toBe(repo.attemptedKeys[2]);
       expect(repo.links.size).toBe(1);
+    });
+
+    it('retries when the generator repeats a Key that is already stored, leaving the old Link alone', async () => {
+      const repo = new FakeLinkRepository();
+      const existing = { url: 'https://old.example/', createdAt: 'then' };
+      repo.links.set('aaaaaaa', existing);
+      vi.mocked(generateKey)
+        .mockReturnValueOnce('aaaaaaa')
+        .mockReturnValueOnce('aaaaaaa')
+        .mockReturnValueOnce('bbbbbbb');
+      const service = new ShortenerService(repo, passingChecker);
+
+      const result = await service.shorten('https://example.com/');
+
+      expect(result.key).toBe('bbbbbbb');
+      expect(repo.attemptedKeys).toEqual(['aaaaaaa', 'aaaaaaa', 'bbbbbbb']);
+      expect(repo.links.get('aaaaaaa')).toBe(existing);
     });
 
     it('fails with 500 once every attempt collides', async () => {

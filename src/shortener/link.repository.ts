@@ -45,6 +45,13 @@ export class RedisLinkRepository implements LinkRepository {
 
   constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
 
+  /**
+   * Saves a Link with `SET link:{key} <json> NX`.
+   *
+   * @param key the new Key
+   * @param link the Link to store
+   * @returns `true` if saved, `false` if the Key already exists
+   */
   async saveIfAbsent(key: string, link: Link): Promise<boolean> {
     // NX: check and write in one atomic step, so two requests can't claim the same Key
     const result = await this.run(() =>
@@ -53,6 +60,12 @@ export class RedisLinkRepository implements LinkRepository {
     return result === 'OK';
   }
 
+  /**
+   * Reads a Link with `GET link:{key}`.
+   *
+   * @param key the Key to look up
+   * @returns the Link, or `null` if the Key is unknown
+   */
   async find(key: string): Promise<Link | null> {
     const raw = await this.run(() => this.redis.get(this.redisKey(key)));
     return raw === null ? null : (JSON.parse(raw) as Link);

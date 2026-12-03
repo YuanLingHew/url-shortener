@@ -179,7 +179,9 @@ src/
     url-checker.service.ts         # target safety + reachability (§5 steps 2–3)
     ip-guard.ts                    # pure function: is this IP private/internal?
 test/
-  shortener.e2e-spec.ts            # full HTTP tests against a real Redis (Testcontainers)
+  shortener.e2e-spec.ts            # full HTTP tests against a real Redis (Testcontainers), UrlChecker stubbed
+  target-safety.e2e-spec.ts        # real UrlChecker: private/own-host targets → 422 (no internet needed)
+  redis-down.e2e-spec.ts           # Redis stopped at runtime → 503
   test-app.ts                      # e2e helper: starts Redis container + app, tears both down
 ```
 
@@ -240,16 +242,19 @@ Controller ─► key matches ^[0-9A-Za-z]{KEY_LENGTH}$ ? else 404
 
 ## 10. Edge cases and failure modes (checklist)
 
-- [ ] Body is not JSON / wrong `Content-Type` → 400
-- [ ] `url` has surrounding whitespace → trimmed
-- [ ] Non-ASCII hostnames (IDN) → accepted by `@IsUrl`, stored and echoed in punycode form (`new URL().href`)
-- [ ] Very long URL (> 2048) → 400
-- [ ] URL pointing at 169.254.169.254 / 10.x → 422. `localhost` → 400 (no TLD, rejected by the DTO before the target check)
-- [ ] A short link that points at another short link (our own host) → 422
-- [ ] Destination is slow → 422 after 5s, the request does not hang
-- [ ] Redis down at startup → app fails fast. Redis down at runtime → 503, the process doesn't crash
-- [ ] Key collision → retry (tested with a stub generator that returns the same key)
-- [ ] GET with a path-traversal or other odd key → 404 from the regex, Redis never queried
+Audited in M5. Each item names the test that covers it.
+
+- [x] Body is not JSON / wrong `Content-Type` → 400 (`shortener.e2e-spec`: malformed JSON, `text/plain`, JSON array, bare JSON string)
+- [x] `url` has surrounding whitespace → trimmed (`shortener.e2e-spec`)
+- [x] Non-ASCII hostnames (IDN) → accepted by `@IsUrl`, stored and echoed in punycode form (`new URL().href`) (`shortener.e2e-spec`)
+- [x] Very long URL (> 2048) → 400 (`shortener.e2e-spec`)
+- [x] URL pointing at 169.254.169.254 / 10.x → 422. `localhost` → 400 (no TLD, rejected by the DTO before the target check)
+  (`target-safety.e2e-spec` with the real UrlChecker; `url-checker.service.spec`)
+- [x] A short link that points at another short link (our own host) → 422 (`target-safety.e2e-spec`; `url-checker.service.spec`, also on redirect hops)
+- [x] Destination is slow → 422 after 5s, the request does not hang (`url-checker.service.spec`, with a shorter `URL_CHECK_TIMEOUT_MS`)
+- [x] Redis down at startup → app fails fast (`redis.module.spec`). Redis down at runtime → 503, the process doesn't crash (`redis-down.e2e-spec`)
+- [x] Key collision → retry (`shortener.service.spec`: a stub generator repeats a stored Key; `shortener.e2e-spec`: real Redis `SET NX` refuses to overwrite)
+- [x] GET with a path-traversal or other odd key → 404 from the regex, Redis never queried (`shortener.e2e-spec` spies on the repository; `shortener.service.spec`)
 
 ## 11. Implementation order
 

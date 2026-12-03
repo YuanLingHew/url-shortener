@@ -31,7 +31,7 @@ each milestone instead of in one step at the end (as in DESIGN.md §11). The ord
 - [x] M2 Shorten + redirect (no accessibility check yet)
 - [x] M3 Target safety: IP guard + DNS check
 - [x] M4 Reachability check (HEAD/GET, manual redirects, timeout)
-- [ ] M5 Edge-case audit + README
+- [x] M5 Edge-case audit + README
 
 ---
 

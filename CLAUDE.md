@@ -74,6 +74,7 @@ docs/           design and planning docs (see table above)
 
 ## Status
 
+Phase 1 is complete (M0–M5). Next: the tracking phase, split as described in `docs/MILESTONES.md` "After phase 1".
 Work one milestone per session. Scope, tests and "done when" are in `docs/MILESTONES.md`.
 **Never commit after a milestone.** The user reviews and commits manually. Suggest a commit message instead
 (format: `M<n>: <summary>`, e.g. `M2: shorten and redirect endpoints with unit and e2e tests`).
@@ -85,4 +86,4 @@ End every milestone with a summary of what was built and how to test it by hand 
 - [x] M2 Shorten + redirect (no accessibility check yet)
 - [x] M3 Target safety: IP guard + DNS check
 - [x] M4 Reachability check
-- [ ] M5 Edge-case audit + README
+- [x] M5 Edge-case audit + README
