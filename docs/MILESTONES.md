@@ -29,7 +29,7 @@ each milestone instead of in one step at the end (as in DESIGN.md §11). The ord
 - [x] M0 Baseline commit
 - [x] M1 Foundation: config, Redis, test harness
 - [x] M2 Shorten + redirect (no accessibility check yet)
-- [ ] M3 Target safety: IP guard + DNS check
+- [x] M3 Target safety: IP guard + DNS check
 - [ ] M4 Reachability check (HEAD/GET, manual redirects, timeout)
 - [ ] M5 Edge-case audit + README
 
@@ -128,7 +128,8 @@ implementation, so M3/M4 can add the real check without touching the service or 
 - Unit target check: `localhost`, `127.0.0.1`, `10.0.0.1`, own `BASE_URL` host → rejected; unresolvable host → rejected.
 - E2E: the stubbed `UrlChecker` rejects → `422`, and Redis contains no `link:*` key.
 
-**Done when:** posting `http://localhost:6379` or `http://169.254.169.254/` returns `422`; all tests pass.
+**Done when:** posting `http://169.254.169.254/` or `http://10.0.0.1/` returns `422` (`http://localhost:6379` returns `400`:
+the DTO requires a TLD, so it never reaches the target check); all tests pass.
 
 ---
 

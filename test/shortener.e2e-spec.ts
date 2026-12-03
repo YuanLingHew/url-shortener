@@ -1,4 +1,7 @@
-import type { INestApplication } from '@nestjs/common';
+import {
+  type INestApplication,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { Redis } from 'ioredis';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -9,8 +12,13 @@ import {
 } from '../src/shortener/url-checker.service.js';
 import { createTestApp, TestApp } from './test-app.js';
 
-/** Stub so e2e tests never call the internet, whatever UrlChecker becomes later. */
-const acceptAll: UrlChecker = { assertAccessible: async () => {} };
+/**
+ * Stub so e2e tests never call the internet. Accepts every Destination unless a test
+ * queues a rejection with `mockRejectedValueOnce`.
+ */
+const urlChecker = {
+  assertAccessible: vi.fn<UrlChecker['assertAccessible']>(async () => {}),
+};
 
 describe('Shortener (e2e)', () => {
   let testApp: TestApp;
@@ -18,7 +26,7 @@ describe('Shortener (e2e)', () => {
 
   beforeAll(async () => {
     testApp = await createTestApp((builder) =>
-      builder.overrideProvider(URL_CHECKER).useValue(acceptAll),
+      builder.overrideProvider(URL_CHECKER).useValue(urlChecker),
     );
     server = (testApp.app as INestApplication<App>).getHttpServer();
   });
@@ -68,7 +76,7 @@ describe('Shortener (e2e)', () => {
       expect(body.url).toBe('https://xn--bcher-kva.example/Path?Q=1');
     });
 
-    it.each<[string, unknown]>([
+    it.each<[string, object]>([
       ['url is missing', {}],
       ['url is not a string', { url: 123 }],
       ['url is empty', { url: '   ' }],
@@ -100,6 +108,26 @@ describe('Shortener (e2e)', () => {
         .set('Content-Type', 'text/plain')
         .send('https://example.com/')
         .expect(400);
+    });
+
+    it('returns 422 and stores nothing when the Destination is not Accessible', async () => {
+      const redis = testApp.app.get<Redis>(REDIS_CLIENT);
+      await redis.flushdb();
+      urlChecker.assertAccessible.mockRejectedValueOnce(
+        new UnprocessableEntityException(
+          'url must not point at a private or internal address',
+        ),
+      );
+
+      const res = await request(server)
+        .post('/shorten_url/')
+        .send({ url: 'http://169.254.169.254/latest/meta-data/' })
+        .expect(422);
+
+      expect(res.body.message).toBe(
+        'url must not point at a private or internal address',
+      );
+      expect(await redis.keys('link:*')).toEqual([]);
     });
 
     it('creates two different Keys for the same Destination, both redirecting', async () => {

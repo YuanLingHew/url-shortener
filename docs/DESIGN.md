@@ -59,7 +59,7 @@ Request (`Content-Type: application/json`):
 
 | Status | When                                                                                       |
 | ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Body isn't JSON, `url` is missing or not a string, unknown extra fields, not `http(s)`, longer than 2048 characters, or contains credentials (`user:pass@`) |
+| `400`  | Body isn't JSON, `url` is missing or not a string, unknown extra fields, not `http(s)`, host has no TLD (e.g. `localhost`), longer than 2048 characters, or contains credentials (`user:pass@`) |
 | `422`  | The URL is well-formed but **not accessible**, or points at a private/internal address (§5)   |
 | `503`  | Redis is unavailable                                                                        |
 | `500`  | Key generation used up its retries (should never happen in practice, §4.2)                  |
@@ -244,7 +244,7 @@ Controller ─► key matches ^[0-9A-Za-z]{KEY_LENGTH}$ ? else 404
 - [ ] `url` has surrounding whitespace → trimmed
 - [ ] Non-ASCII hostnames (IDN) → accepted by `@IsUrl`, stored and echoed in punycode form (`new URL().href`)
 - [ ] Very long URL (> 2048) → 400
-- [ ] URL pointing at localhost / 169.254.169.254 / 10.x → 422
+- [ ] URL pointing at 169.254.169.254 / 10.x → 422. `localhost` → 400 (no TLD, rejected by the DTO before the target check)
 - [ ] A short link that points at another short link (our own host) → 422
 - [ ] Destination is slow → 422 after 5s, the request does not hang
 - [ ] Redis down at startup → app fails fast. Redis down at runtime → 503, the process doesn't crash
