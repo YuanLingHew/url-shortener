@@ -184,7 +184,7 @@ Where the brief was silent or ambiguous, I made these calls. Each one is easy to
 
 ### Time spent
 
-About **5 hours** in total.
+About **6.75 hours** in total, over two sessions.
 
 | Part                                              | Time   |
 | ------------------------------------------------- | ------ |
@@ -193,6 +193,11 @@ About **5 hours** in total.
 | Shorten + redirect endpoints (M2)                 | 1 h    |
 | Target safety and reachability checks (M3–M4)     | 1 h    |
 | Edge-case audit, README and docs (M5)             | 0.75 h |
+| Final doc pass: deduplication and reorganisation  | 1.75 h |
+
+Claude wrote the code for each milestone, and I reviewed it until I understood it. For M0–M2, Claude committed
+as soon as it finished writing, so those commits are close together and my review shows up as later fixup
+commits. From M3 on, I committed each milestone myself after reviewing it.
 
 ### Challenges
 
