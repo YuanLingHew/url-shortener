@@ -1,9 +1,20 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { lookup } from 'node:dns/promises';
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { EnvironmentVariables } from '../config/env.validation.js';
 import {
+  type AccessibilityCheckOptions,
+  assertAccessibleUrl,
   assertSafeTarget,
   DefaultUrlChecker,
+  MAX_REDIRECTS,
   hostnameOf,
   type ResolveHost,
   type TargetCheckOptions,
@@ -160,6 +171,256 @@ describe('assertSafeTarget', () => {
   });
 });
 
+/**
+ * In-process HTTP server standing in for Destinations, so the reachability tests never call the internet.
+ * Routes:
+ * - `/ok` → 200
+ * - `/status/{code}` → that status
+ * - `/no-head` → 405 to HEAD, 200 to GET
+ * - `/slow` → never answers
+ * - `/hang-up` → drops the connection
+ * - `/redirect/{n}` → a chain of n redirects ending at `/ok`
+ * - `/relative` → redirects to the relative location `ok`
+ * - `/to?location={url}` → redirects to any location
+ */
+let server: Server;
+let base: string;
+const methodsSeen: string[] = [];
+
+/**
+ * Routes one request to the canned responses listed above.
+ *
+ * @param req the incoming request
+ * @param res the response to write
+ */
+function route(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? '/', 'http://test.invalid');
+  const [, first, second] = url.pathname.split('/');
+  methodsSeen.push(`${req.method} ${url.pathname}`);
+
+  // redirect helper
+  const redirect = (location: string) => {
+    res.writeHead(302, { location }).end();
+  };
+
+  switch (first) {
+    case 'ok':
+      return res.writeHead(200).end('ok');
+    case 'status':
+      return res.writeHead(Number(second)).end();
+    case 'no-head':
+      return res.writeHead(req.method === 'HEAD' ? 405 : 200).end();
+    case 'slow':
+      return; // never respond; the client's timeout must fire
+    case 'hang-up':
+      return req.socket.destroy();
+    case 'redirect': {
+      const n = Number(second);
+      return redirect(n > 1 ? `/redirect/${n - 1}` : '/ok');
+    }
+    case 'relative':
+      return redirect('ok');
+    case 'to':
+      return redirect(url.searchParams.get('location') ?? '/ok');
+    default:
+      return res.writeHead(404).end();
+  }
+}
+
+beforeAll(async () => {
+  server = createServer(route);
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve()),
+  );
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  // `/slow` leaves sockets open; close them so the server can stop
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+});
+
+beforeEach(() => {
+  methodsSeen.length = 0;
+});
+
+describe('assertAccessibleUrl', () => {
+  /**
+   * Builds options for checks against the local test server (private targets allowed).
+   *
+   * @param overrides fields to replace
+   * @returns the options
+   */
+  function local(
+    overrides: Partial<AccessibilityCheckOptions> = {},
+  ): AccessibilityCheckOptions {
+    return {
+      ownHostname: 'short.test',
+      allowPrivateTargets: true,
+      timeoutMs: 2000,
+      ...overrides,
+    };
+  }
+
+  /**
+   * Expects the reachability check to reject with 422 and a message matching `message`.
+   *
+   * @param path path on the test server
+   * @param message expected message fragment
+   * @param opts check options
+   */
+  async function expectInaccessible(
+    path: string,
+    message: RegExp,
+    opts = local(),
+  ) {
+    const error = await assertAccessibleUrl(`${base}${path}`, opts).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(UnprocessableEntityException);
+    expect((error as Error).message).toMatch(message);
+  }
+
+  describe('final status (DESIGN.md §5 "what counts as accessible")', () => {
+    it.each([
+      '/ok',
+      '/status/204',
+      '/status/401',
+      '/status/403',
+      '/status/429',
+    ])('%s → accessible', async (path) => {
+      await expect(
+        assertAccessibleUrl(`${base}${path}`, local()),
+      ).resolves.toBeUndefined();
+    });
+
+    it.each(['/status/404', '/status/410', '/status/500', '/status/503'])(
+      '%s → rejected',
+      async (path) => {
+        await expectInaccessible(path, /responded with \d{3}/);
+      },
+    );
+
+    it('treats a 3xx without a Location header as a final, accessible response', async () => {
+      await expect(
+        assertAccessibleUrl(`${base}/status/304`, local()),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('request method', () => {
+    it('sends HEAD only when the server supports it', async () => {
+      await assertAccessibleUrl(`${base}/ok`, local());
+      expect(methodsSeen).toEqual(['HEAD /ok']);
+    });
+
+    it('falls back to GET when HEAD gets 405', async () => {
+      await assertAccessibleUrl(`${base}/no-head`, local());
+      expect(methodsSeen).toEqual(['HEAD /no-head', 'GET /no-head']);
+    });
+
+    it('falls back to GET when HEAD gets 501, and judges the GET response', async () => {
+      await expectInaccessible('/status/501', /responded with 501/);
+      expect(methodsSeen).toEqual(['HEAD /status/501', 'GET /status/501']);
+    });
+  });
+
+  describe('redirects', () => {
+    it(`follows up to ${MAX_REDIRECTS} redirects`, async () => {
+      await expect(
+        assertAccessibleUrl(`${base}/redirect/${MAX_REDIRECTS}`, local()),
+      ).resolves.toBeUndefined();
+    });
+
+    it(`rejects a chain longer than ${MAX_REDIRECTS} redirects`, async () => {
+      await expectInaccessible(
+        `/redirect/${MAX_REDIRECTS + 1}`,
+        /redirected more than 5 times/,
+      );
+    });
+
+    it('resolves a relative Location against the redirecting URL', async () => {
+      await assertAccessibleUrl(`${base}/relative`, local());
+      expect(methodsSeen).toEqual(['HEAD /relative', 'HEAD /ok']);
+    });
+
+    it('judges the status at the end of the chain', async () => {
+      await expectInaccessible(
+        `/to?location=${encodeURIComponent('/status/404')}`,
+        /responded with 404/,
+      );
+    });
+
+    it('rejects a redirect to a non-http(s) address', async () => {
+      await expectInaccessible(
+        `/to?location=${encodeURIComponent('ftp://example.com/')}`,
+        /non-http\(s\)/,
+      );
+    });
+
+    it('rejects a redirect to the service own host without fetching it', async () => {
+      await expectInaccessible(
+        `/to?location=${encodeURIComponent('http://short.test/aB3xY9z')}`,
+        /this service/,
+      );
+    });
+
+    describe('with the private-address guard on', () => {
+      // pretend the test server is public so the first hop passes; every other host uses the real OS resolver
+      const testServerIsPublic: ResolveHost = async (hostname) =>
+        hostname === '127.0.0.1'
+          ? ['93.184.216.34']
+          : (await lookup(hostname, { all: true })).map((a) => a.address);
+      const guarded = () =>
+        local({ allowPrivateTargets: false, resolveHost: testServerIsPublic });
+
+      it('accepts a public target', async () => {
+        await expect(
+          assertAccessibleUrl(`${base}/ok`, guarded()),
+        ).resolves.toBeUndefined();
+      });
+
+      it.each(['http://10.0.0.1/', 'http://169.254.169.254/latest/meta-data/'])(
+        'rejects a redirect to %s before requesting it',
+        async (location) => {
+          await expectInaccessible(
+            `/to?location=${encodeURIComponent(location)}`,
+            /private or internal/,
+            guarded(),
+          );
+          expect(methodsSeen).toHaveLength(1);
+        },
+      );
+    });
+  });
+
+  describe('failures', () => {
+    it('rejects a slow Destination once the time limit runs out', async () => {
+      const started = Date.now();
+      await expectInaccessible(
+        '/slow',
+        /did not respond within 200ms/,
+        local({ timeoutMs: 200 }),
+      );
+      expect(Date.now() - started).toBeLessThan(1500);
+    });
+
+    it('rejects when the connection drops', async () => {
+      await expectInaccessible('/hang-up', /could not be reached/);
+    });
+
+    it('rejects an unresolvable host', async () => {
+      const error = await assertAccessibleUrl(
+        'https://does-not-exist.example/',
+        local({ resolveHost: fakeResolver({}) }),
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect((error as Error).message).toMatch(/could not be resolved/);
+    });
+  });
+});
+
 describe('DefaultUrlChecker', () => {
   /**
    * Builds a checker from a fake config.
@@ -178,23 +439,40 @@ describe('DefaultUrlChecker', () => {
     const urlChecker = checker({
       BASE_URL: 'https://Sho.rt/',
       ALLOW_PRIVATE_TARGETS: false,
+      URL_CHECK_TIMEOUT_MS: 2000,
     });
 
     await expect(
       urlChecker.assertAccessible('https://sho.rt/aB3xY9z'),
     ).rejects.toThrow(/this service/);
-    await expect(
-      urlChecker.assertAccessible('http://127.0.0.1:8080/'),
-    ).rejects.toThrow(UnprocessableEntityException);
+    await expect(urlChecker.assertAccessible(`${base}/ok`)).rejects.toThrow(
+      /private or internal/,
+    );
   });
 
-  it('accepts private targets only when ALLOW_PRIVATE_TARGETS is true', async () => {
+  it('checks reachability when ALLOW_PRIVATE_TARGETS is true', async () => {
     const urlChecker = checker({
       BASE_URL: 'http://localhost:3000',
       ALLOW_PRIVATE_TARGETS: true,
+      URL_CHECK_TIMEOUT_MS: 2000,
     });
+
     await expect(
-      urlChecker.assertAccessible('http://127.0.0.1:8080/'),
+      urlChecker.assertAccessible(`${base}/ok`),
     ).resolves.toBeUndefined();
+    await expect(
+      urlChecker.assertAccessible(`${base}/status/404`),
+    ).rejects.toThrow(/responded with 404/);
+  });
+
+  it('uses URL_CHECK_TIMEOUT_MS as the time limit', async () => {
+    const urlChecker = checker({
+      BASE_URL: 'http://localhost:3000',
+      ALLOW_PRIVATE_TARGETS: true,
+      URL_CHECK_TIMEOUT_MS: 150,
+    });
+    await expect(urlChecker.assertAccessible(`${base}/slow`)).rejects.toThrow(
+      /within 150ms/,
+    );
   });
 });
